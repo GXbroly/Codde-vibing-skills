@@ -178,9 +178,10 @@ canvas.height = H;
 
 // ─── State ───────────────────────────────────────────────────
 let snake, dir, nextDir, food, bonus, bonusTimer;
-let score, best, level, speed, gameState, animId;
+let score, best, level, speed, gameState, animId, foodEaten;
 let particles = [];
-let tick = 0;
+let tick = 0;        // game-step counter
+let renderTick = 0;  // frame counter (independent of game speed)
 
 const DIR = { UP:[0,-1], DOWN:[0,1], LEFT:[-1,0], RIGHT:[1,0] };
 
@@ -200,11 +201,12 @@ function initGame() {
   snake    = [{x: cx, y: cy}, {x: cx-1, y: cy}, {x: cx-2, y: cy}];
   dir      = DIR.RIGHT;
   nextDir  = DIR.RIGHT;
-  score    = 0;
-  level    = 1;
-  speed    = 140;   // ms per step
-  particles= [];
-  tick     = 0;
+  score      = 0;
+  level      = 1;
+  speed      = 140;   // ms per step
+  foodEaten  = 0;
+  particles  = [];
+  tick       = 0;
   best     = parseInt(localStorage.getItem('snakeBest') || '0');
   placeFood();
   bonus      = null;
@@ -255,8 +257,12 @@ function step() {
   if (head.x < 0 || head.x >= COLS || head.y < 0 || head.y >= ROWS) {
     return gameOver();
   }
-  // Self collision
-  if (snake.some(s => s.x === head.x && s.y === head.y)) {
+  // Self collision: exclude the tail segment because it will vacate this turn
+  // (unless we eat food, in which case the tail stays — checked after food detection)
+  const willEat = (head.x === food.x && head.y === food.y) ||
+                  (bonus && head.x === bonus.x && head.y === bonus.y);
+  const bodyCheck = willEat ? snake : snake.slice(0, -1);
+  if (bodyCheck.some(s => s.x === head.x && s.y === head.y)) {
     return gameOver();
   }
 
@@ -268,9 +274,10 @@ function step() {
     spawnParticles(food.x, food.y, C.food, 14);
     score += level * 10;
     ate = true;
+    foodEaten++;
     placeFood();
-    // Level up every 5 foods
-    if (score % (level * 50) === 0) {
+    // Level up every 5 foods eaten
+    if (foodEaten % 5 === 0 && level < 10) {
       level = Math.min(level + 1, 10);
       speed = Math.max(60, 140 - (level - 1) * 12);
     }
@@ -401,8 +408,8 @@ function getEyeOffsets() {
 }
 
 function drawFood() {
-  // Pulsing glow
-  const pulse = 0.6 + 0.4 * Math.sin(tick * 0.18);
+  // Pulsing glow (uses renderTick so speed is constant regardless of game level)
+  const pulse = 0.6 + 0.4 * Math.sin(renderTick * 0.07);
   ctx.shadowColor = C.foodGlow;
   ctx.shadowBlur  = 14 * pulse;
   // Pixel art apple-ish: 3x3 center + corners cut
@@ -420,9 +427,9 @@ function drawFood() {
 
 function drawBonus() {
   if (!bonus) return;
-  const blink = bonusTimer < 20 ? (Math.floor(tick / 3) % 2 === 0) : true;
+  const blink = bonusTimer < 20 ? (Math.floor(renderTick / 5) % 2 === 0) : true;
   if (!blink) return;
-  const pulse = 0.6 + 0.4 * Math.sin(tick * 0.22);
+  const pulse = 0.6 + 0.4 * Math.sin(renderTick * 0.09);
   ctx.shadowColor = C.bonusGlow;
   ctx.shadowBlur  = 18 * pulse;
   const px = bonus.x * CELL + 2;
@@ -458,9 +465,9 @@ function drawParticles() {
 
 function draw() {
   drawGrid();
-  drawFood();
-  drawBonus();
-  drawSnake();
+  if (food)  drawFood();
+  if (bonus) drawBonus();
+  if (snake) drawSnake();
   drawParticles();
 }
 
@@ -470,6 +477,7 @@ let paused   = false;
 
 function loop(ts) {
   animId = requestAnimationFrame(loop);
+  renderTick++;
   draw();
 
   if (gameState !== 'running' || paused) return;
